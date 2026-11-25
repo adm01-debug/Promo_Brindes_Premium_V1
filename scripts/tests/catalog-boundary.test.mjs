@@ -107,6 +107,89 @@ test("dry run performs no writes in either project", async () => {
   assert.ok(h.calls.every(({ init }) => init.method === "GET"));
 });
 
+test("reordering the published order parks the old order before rewriting it", async () => {
+  const h = harness({
+    existing: () =>
+      jsonRows(
+        snapshot.map((item, index) => ({
+          id: item.id,
+          published: true,
+          editorial_order: snapshot.length - index,
+        })),
+      ),
+  });
+  assert.deepEqual(
+    await syncSiteCatalog(snapshot, { env, fetcher: h.fetcher }),
+    { count: snapshot.length, project: "whwloseshzraipljisqo", dryRun: false },
+  );
+  const posts = h.calls
+    .filter(({ init }) => init.method === "POST")
+    .map(({ init }) => JSON.parse(init.body));
+  assert.equal(posts.length, 2, "the old editorial order must be parked first");
+  const order = (rows) => rows.map((row) => row.editorial_order);
+  assert.ok(
+    order(posts[0]).every((value) => value > snapshot.length),
+    "parked rows must leave the target range free",
+  );
+  assert.deepEqual(
+    order(posts[0]),
+    snapshot.map((_, index) => index + 1 + 1000),
+  );
+  assert.deepEqual(
+    order(posts[1]),
+    snapshot.map((_, index) => index + 1),
+  );
+  for (const rows of posts)
+    assert.equal(new Set(order(rows)).size, rows.length);
+});
+
+test("a manual unpublication that races the read is never republished", async () => {
+  const h = harness({
+    existing: () =>
+      jsonRows(
+        snapshot.map((item, index) => ({
+          id: item.id,
+          published: true,
+          editorial_order: index + 1,
+        })),
+      ),
+  });
+  await syncSiteCatalog(snapshot, { env, fetcher: h.fetcher });
+  assert.equal(h.calls.length, 3, "an unchanged order must not park anything");
+  const [body] = h.calls
+    .filter(({ init }) => init.method === "POST")
+    .map(({ init }) => JSON.parse(init.body));
+  assert.ok(
+    body.every((row) => !Object.hasOwn(row, "published")),
+    "published must be left untouched for products that already exist",
+  );
+});
+
+test("a newly curated product is still published while known ones are not", async () => {
+  const known = snapshot.slice(0, snapshot.length - 1);
+  const h = harness({
+    existing: () =>
+      jsonRows(
+        known.map((item, index) => ({
+          id: item.id,
+          published: true,
+          editorial_order: index + 1,
+        })),
+      ),
+  });
+  await syncSiteCatalog(snapshot, { env, fetcher: h.fetcher });
+  const [body] = h.calls
+    .filter(({ init }) => init.method === "POST")
+    .map(({ init }) => JSON.parse(init.body));
+  assert.equal(body.length, snapshot.length);
+  const fresh = body.filter((row) => Object.hasOwn(row, "published"));
+  assert.deepEqual(
+    fresh.map((row) => row.id),
+    [snapshot[snapshot.length - 1].id],
+  );
+  assert.equal(fresh[0].published, true);
+});
+
 test("counts the complete active public source separately from the curated IDs", async () => {
   let calls = 0;
   const count = await countActiveSourceProducts({
