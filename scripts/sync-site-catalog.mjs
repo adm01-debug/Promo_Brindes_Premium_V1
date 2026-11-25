@@ -128,7 +128,7 @@ export async function syncSiteCatalog(
   await verifyCuratedSource(snapshot, { env, fetcher });
 
   const existingUrl = new URL("/rest/v1/premium_catalog_items", siteUrl);
-  existingUrl.searchParams.set("select", "id,published");
+  existingUrl.searchParams.set("select", "id,published,editorial_order");
   existingUrl.searchParams.set(
     "id",
     `in.(${payload.map((item) => item.id).join(",")})`,
@@ -167,31 +167,65 @@ export async function syncSiteCatalog(
 
   if (dryRun) return { count: payload.length, project: ref, dryRun: true };
 
-  const endpoint = new URL(
-    "/rest/v1/premium_catalog_items?on_conflict=id&select=id",
-    siteUrl,
+  const upsert = async (rows) => {
+    const endpoint = new URL(
+      "/rest/v1/premium_catalog_items?on_conflict=id&select=id",
+      siteUrl,
+    );
+    const response = await fetcher(endpoint, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        apikey: secret,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=representation",
+      },
+      body: JSON.stringify(rows),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok)
+      throw new Error(`Catalog sync failed (HTTP ${response.status}).`);
+    const updated = await response.json();
+    if (
+      !Array.isArray(updated) ||
+      updated.length !== rows.length ||
+      new Set(updated.map((row) => row?.id)).size !== rows.length ||
+      updated.some(
+        (row) => !row || !snapshot.some((item) => item.id === row.id),
+      )
+    )
+      throw new Error("Catalog sync returned an unexpected set of products.");
+    return updated;
+  };
+
+  const targetOrder = new Map(
+    payload.map((item) => [item.id, item.editorial_order]),
   );
-  const response = await fetcher(endpoint, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      apikey: secret,
-      "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates,return=representation",
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok)
-    throw new Error(`Catalog sync failed (HTTP ${response.status}).`);
-  const rows = await response.json();
+  const existingIds = new Set(existing.map((item) => item.id));
+  // editorial_order is unique and checked row by row, so a reordering upsert
+  // must first move the current values out of the target range.
   if (
-    !Array.isArray(rows) ||
-    rows.length !== payload.length ||
-    new Set(rows.map((row) => row?.id)).size !== payload.length ||
-    rows.some((row) => !row || !snapshot.some((item) => item.id === row.id))
+    existing.some(
+      (item) =>
+        Number.isInteger(item.editorial_order) &&
+        item.editorial_order !== targetOrder.get(item.id),
+    )
   )
-    throw new Error("Catalog sync returned an unexpected set of products.");
+    await upsert(
+      existing.map((item) => ({
+        id: item.id,
+        editorial_order: targetOrder.get(item.id) + 1000,
+      })),
+    );
+  // merge-duplicates leaves absent columns untouched, so dropping published
+  // preserves a manual unpublication that raced the read above.
+  const content = payload.map((item) => {
+    if (!existingIds.has(item.id)) return item;
+    const row = { ...item };
+    delete row.published;
+    return row;
+  });
+  const rows = await upsert(content);
   return { count: rows.length, project: ref, dryRun: false };
 }
 
