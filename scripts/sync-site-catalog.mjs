@@ -128,7 +128,7 @@ export async function syncSiteCatalog(
   await verifyCuratedSource(snapshot, { env, fetcher });
 
   const existingUrl = new URL("/rest/v1/premium_catalog_items", siteUrl);
-  existingUrl.searchParams.set("select", "id,published");
+  existingUrl.searchParams.set("select", "id,published,editorial_order");
   existingUrl.searchParams.set(
     "id",
     `in.(${payload.map((item) => item.id).join(",")})`,
@@ -167,32 +167,100 @@ export async function syncSiteCatalog(
 
   if (dryRun) return { count: payload.length, project: ref, dryRun: true };
 
-  const endpoint = new URL(
-    "/rest/v1/premium_catalog_items?on_conflict=id&select=id",
-    siteUrl,
+  const targetItems = new URL("/rest/v1/premium_catalog_items", siteUrl);
+  const requireReturned = (rows, ids) => {
+    if (
+      !Array.isArray(rows) ||
+      rows.length !== ids.length ||
+      new Set(rows.map((row) => row?.id)).size !== ids.length ||
+      rows.some((row) => !row || !ids.includes(row.id))
+    )
+      throw new Error("Catalog sync returned an unexpected set of products.");
+    return rows;
+  };
+  const send = async (method, params, body, prefer) => {
+    const endpoint = new URL(targetItems);
+    for (const [key, value] of Object.entries(params))
+      endpoint.searchParams.set(key, value);
+    const response = await fetcher(endpoint, {
+      method,
+      redirect: "error",
+      headers: {
+        apikey: secret,
+        "Content-Type": "application/json",
+        Prefer: prefer,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok)
+      throw new Error(`Catalog sync failed (HTTP ${response.status}).`);
+    return response.json();
+  };
+  // PostgREST only accepts one set of keys per batch (PGRST102) and checks NOT
+  // NULL before resolving a conflict, so complete rows of newly curated
+  // products go in one insert while products that already exist are updated
+  // one by one, each with its own position.
+  const insertRows = async (rows) =>
+    requireReturned(
+      await send(
+        "POST",
+        { on_conflict: "id", select: "id" },
+        rows,
+        "resolution=merge-duplicates,return=representation",
+      ),
+      rows.map((row) => row.id),
+    );
+  const updateRow = async (id, fields) =>
+    requireReturned(
+      await send(
+        "PATCH",
+        { id: `eq.${id}`, select: "id" },
+        fields,
+        "return=representation",
+      ),
+      [id],
+    );
+
+  const targetOrder = new Map(
+    payload.map((item) => [item.id, item.editorial_order]),
   );
-  const response = await fetcher(endpoint, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      apikey: secret,
-      "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates,return=representation",
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok)
-    throw new Error(`Catalog sync failed (HTTP ${response.status}).`);
-  const rows = await response.json();
+  const existingIds = new Set(existing.map((item) => item.id));
+  // editorial_order is unique and checked row by row, so the current values must
+  // leave the target range before the new ones are written. Parking above every
+  // observed value keeps the sequence readable if this run is cut short, and the
+  // next run always converges because it re-reads the real state.
   if (
-    !Array.isArray(rows) ||
-    rows.length !== payload.length ||
-    new Set(rows.map((row) => row?.id)).size !== payload.length ||
-    rows.some((row) => !row || !snapshot.some((item) => item.id === row.id))
-  )
-    throw new Error("Catalog sync returned an unexpected set of products.");
-  return { count: rows.length, project: ref, dryRun: false };
+    existing.some(
+      (item) =>
+        Number.isInteger(item.editorial_order) &&
+        item.editorial_order !== targetOrder.get(item.id),
+    )
+  ) {
+    const base =
+      Math.max(
+        payload.length,
+        ...existing
+          .map((item) => item.editorial_order)
+          .filter((order) => Number.isInteger(order)),
+      ) + 1;
+    for (const item of existing)
+      await updateRow(item.id, {
+        editorial_order: base + targetOrder.get(item.id) - 1,
+      });
+  }
+  // published is never sent for a product that already exists, so a manual
+  // unpublication that raced the read above survives the update.
+  for (const item of payload) {
+    if (!existingIds.has(item.id)) continue;
+    const fields = { ...item };
+    delete fields.id;
+    delete fields.published;
+    await updateRow(item.id, fields);
+  }
+  const fresh = payload.filter((item) => !existingIds.has(item.id));
+  if (fresh.length) await insertRows(fresh);
+  return { count: payload.length, project: ref, dryRun: false };
 }
 
 if (

@@ -70,11 +70,31 @@ function harness({ source, existing, write } = {}) {
       return existing
         ? existing()
         : jsonRows(snapshot.map((item) => ({ id: item.id, published: true })));
+    assert.equal(url.searchParams.get("select"), "id");
+    if (init.method === "PATCH") {
+      const id = url.searchParams.get("id").replace(/^eq\./, "");
+      const fields = JSON.parse(init.body);
+      assert.ok(!Object.hasOwn(fields, "id"), "a patch must not rewrite the id");
+      assert.ok(
+        !Object.hasOwn(fields, "published"),
+        "a patch must leave the publication decision untouched",
+      );
+      assert.ok(!Object.hasOwn(fields, "cost_price"));
+      return write ? write() : Response.json([{ id }]);
+    }
     assert.equal(init.method, "POST");
-    const payload = JSON.parse(init.body);
-    assert.equal(payload.length, snapshot.length);
-    assert.ok(payload.every((item) => !Object.hasOwn(item, "cost_price")));
-    return write ? write() : Response.json(payload.map(({ id }) => ({ id })));
+    const rows = JSON.parse(init.body);
+    assert.ok(rows.every((item) => !Object.hasOwn(item, "cost_price")));
+    assert.ok(
+      rows.every((item) => Object.hasOwn(item, "published")),
+      "an insert must carry published for every row it sends",
+    );
+    assert.equal(
+      new Set(rows.map((row) => Object.keys(row).sort().join(","))).size,
+      1,
+      "PostgREST rejects a batch whose rows do not share the same keys",
+    );
+    return write ? write() : Response.json(rows.map(({ id }) => ({ id })));
   };
   return { calls, fetcher };
 }
@@ -91,7 +111,11 @@ test("sync reads the operational source and writes only to the premium project",
   );
   assert.deepEqual(
     h.calls.map(({ url, init }) => `${url.hostname}:${init.method}`),
-    [`${sourceHost}:GET`, `${targetHost}:GET`, `${targetHost}:POST`],
+    [
+      `${sourceHost}:GET`,
+      `${targetHost}:GET`,
+      ...snapshot.map(() => `${targetHost}:PATCH`),
+    ],
   );
 });
 
@@ -105,6 +129,189 @@ test("dry run performs no writes in either project", async () => {
   assert.equal(result.dryRun, true);
   assert.equal(h.calls.length, 2);
   assert.ok(h.calls.every(({ init }) => init.method === "GET"));
+});
+
+test("reordering the published order parks the old order before rewriting it", async () => {
+  const h = harness({
+    existing: () =>
+      jsonRows(
+        snapshot.map((item, index) => ({
+          id: item.id,
+          published: true,
+          editorial_order: snapshot.length - index,
+        })),
+      ),
+  });
+  assert.deepEqual(
+    await syncSiteCatalog(snapshot, { env, fetcher: h.fetcher }),
+    { count: snapshot.length, project: "whwloseshzraipljisqo", dryRun: false },
+  );
+  const writes = h.calls.filter(({ init }) => init.method !== "GET");
+  assert.equal(
+    writes.length,
+    snapshot.length * 2,
+    "the old editorial order must be parked first",
+  );
+  assert.ok(writes.every(({ init }) => init.method === "PATCH"));
+  const read = ({ url, init }) => [
+    url.searchParams.get("id").replace(/^eq\./, ""),
+    JSON.parse(init.body),
+  ];
+  const parked = new Map(writes.slice(0, snapshot.length).map(read));
+  const final = new Map(writes.slice(snapshot.length).map(read));
+  assert.deepEqual(
+    writes
+      .slice(0, snapshot.length)
+      .map(({ init }) => Object.keys(JSON.parse(init.body))),
+    snapshot.map(() => ["editorial_order"]),
+    "parking only moves the position",
+  );
+  assert.deepEqual(
+    [...final.values()].map((fields) => fields.editorial_order),
+    snapshot.map((_, index) => index + 1),
+  );
+  assert.ok(
+    [...parked.values()].every(
+      (fields) => fields.editorial_order > snapshot.length,
+    ),
+    "parked rows must leave the target range free",
+  );
+  const sequence = (rows) =>
+    [...rows.keys()].sort(
+      (left, right) =>
+        rows.get(left).editorial_order - rows.get(right).editorial_order,
+    );
+  assert.deepEqual(
+    sequence(parked),
+    sequence(final),
+    "an interrupted run must still read in the target order",
+  );
+});
+
+test("a manual unpublication that races the read is never republished", async () => {
+  const h = harness({
+    existing: () =>
+      jsonRows(
+        snapshot.map((item, index) => ({
+          id: item.id,
+          published: true,
+          editorial_order: index + 1,
+        })),
+      ),
+  });
+  await syncSiteCatalog(snapshot, { env, fetcher: h.fetcher });
+  const writes = h.calls.filter(({ init }) => init.method !== "GET");
+  assert.equal(
+    writes.length,
+    snapshot.length,
+    "an unchanged order must not park anything",
+  );
+  assert.ok(writes.every(({ init }) => init.method === "PATCH"));
+  for (const { init } of writes) {
+    const fields = JSON.parse(init.body);
+    for (const key of [
+      "sku",
+      "slug",
+      "name",
+      "original_name",
+      "category",
+      "tagline",
+      "description",
+      "image_path",
+      "minimum",
+      "personalizable",
+      "source_date",
+      "editorial_order",
+    ])
+      assert.ok(
+        Object.hasOwn(fields, key),
+        `${key} must be refreshed so the row stays complete`,
+      );
+  }
+});
+
+test("a newly curated product is still published while known ones are not", async () => {
+  const known = snapshot.slice(0, snapshot.length - 1);
+  const h = harness({
+    existing: () =>
+      jsonRows(
+        known.map((item, index) => ({
+          id: item.id,
+          published: true,
+          editorial_order: index + 1,
+        })),
+      ),
+  });
+  await syncSiteCatalog(snapshot, { env, fetcher: h.fetcher });
+  const inserts = h.calls.filter(({ init }) => init.method === "POST");
+  const updates = h.calls.filter(({ init }) => init.method === "PATCH");
+  assert.equal(
+    updates.length,
+    known.length,
+    "known products are refreshed in place",
+  );
+  assert.equal(inserts.length, 1, "new products go out as a single batch");
+  const inserted = JSON.parse(inserts[0].init.body);
+  assert.deepEqual(
+    inserted.map((row) => row.id),
+    [snapshot[snapshot.length - 1].id],
+  );
+  assert.equal(inserted[0].published, true);
+  assert.equal(inserted[0].editorial_order, snapshot.length);
+  assert.deepEqual(
+    Object.keys(inserted[0]).sort(),
+    [
+      "category",
+      "description",
+      "editorial_order",
+      "id",
+      "image_path",
+      "minimum",
+      "name",
+      "original_name",
+      "personalizable",
+      "published",
+      "sku",
+      "slug",
+      "source_date",
+      "tagline",
+    ].sort(),
+    "the insert must carry every column the table requires",
+  );
+});
+
+test("a reordered storefront still accepts a new product", async () => {
+  const known = snapshot.slice(0, snapshot.length - 1);
+  const h = harness({
+    existing: () =>
+      jsonRows(
+        known.map((item, index) => ({
+          id: item.id,
+          published: true,
+          editorial_order: known.length - index,
+        })),
+      ),
+  });
+  assert.deepEqual(await syncSiteCatalog(snapshot, { env, fetcher: h.fetcher }), {
+    count: snapshot.length,
+    project: "whwloseshzraipljisqo",
+    dryRun: false,
+  });
+  const writes = h.calls.filter(({ init }) => init.method !== "GET");
+  assert.deepEqual(
+    writes.map(({ init }) => init.method),
+    [...known.map(() => "PATCH"), ...known.map(() => "PATCH"), "POST"],
+    "park, rewrite, then insert the newcomer last",
+  );
+  assert.ok(
+    writes
+      .slice(0, known.length)
+      .every(({ init }) => JSON.parse(init.body).editorial_order > snapshot.length),
+    "the newcomer's position must stay free until the end",
+  );
+  const inserted = JSON.parse(writes[writes.length - 1].init.body);
+  assert.equal(inserted[0].editorial_order, snapshot.length);
+  assert.equal(inserted[0].published, true);
 });
 
 test("counts the complete active public source separately from the curated IDs", async () => {
