@@ -13,6 +13,19 @@ Este fluxo controla somente a projeção curada do projeto Premium `whwloseshzra
 
 O modelo referencia os IDs canônicos dos produtos escolhidos e mantém apenas a projeção necessária para a vitrine. Ele não replica fornecedores, custos, preços internos, clientes, pedidos ou demais estruturas do sistema operacional.
 
+`editorial_order` é único na tabela inteira, inclusive para registros não publicados. Por isso o sincronizador lê todas as linhas da projeção e, quando um produto sai da curadoria, mantém o registro e a posição dele, distribuindo a curadoria nas posições livres seguintes. A ordem exibida na vitrine pode, assim, ter lacunas; a leitura pública ordena por `editorial_order` e não exige sequência contígua.
+
+### Sequência obrigatória ao trocar ou remover um produto da curadoria
+
+O sincronizador nunca escreve `published`, justamente para não desfazer uma decisão da operação. Consequência direta: tirar um produto do snapshot **não** o retira da vitrine. Se a troca for feita só no snapshot, a vitrine passa a exibir o produto antigo **e** o substituto, e `npm run check:editorial:live` acusa contagem diferente.
+
+A ordem correta é:
+
+1. retire o produto que sai (`npm run db:publication -- --id UUID --published false --apply --expect-updated-at REVISAO --confirm-sku SKU`, conforme o procedimento abaixo);
+2. altere o snapshot editorial e sincronize (`npm run db:sync-catalog`).
+
+Assim o sincronizador encontra a posição livre, acomoda o substituto e a vitrine nunca mostra os dois ao mesmo tempo.
+
 ## Controles antes de uma alteração
 
 O comando `npm run db:publication`:
