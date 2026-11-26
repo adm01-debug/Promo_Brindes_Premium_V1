@@ -5,6 +5,7 @@ import {
   isClientHash,
   isRfc3339,
   rateLimitReference,
+  summarizeMaintenance,
   summarizeRateLimit,
   summarizeReplication,
   validateTechnicalSheet,
@@ -202,6 +203,25 @@ async function readConsoleReplication(config: SiteServerConfig) {
   }
 }
 
+/**
+ * Heartbeat da manutenção automática. A limpeza dos limites roda a cada cinco
+ * minutos pelo agendador do banco; aqui o console distingue "não consegui
+ * consultar" (`null`) de "ainda não houve execução" (`registrada: false`), para
+ * que um agendador parado apareça na tela em vez de passar despercebido.
+ */
+async function readConsoleMaintenance(config: SiteServerConfig) {
+  try {
+    const response = await call(
+      config,
+      "premium_maintenance_state?select=last_status,last_finished_at,last_success_at,last_removed,last_error,run_count&job_name=eq.prune_premium_briefing_rate_limits&limit=1",
+    );
+    const value = await rows<Record<string, unknown>>(response);
+    return value.length ? summarizeMaintenance(value[0]) : summarizeMaintenance({});
+  } catch {
+    return null;
+  }
+}
+
 export async function readConsoleStatus(): Promise<ConsoleStatus> {
   const entrega = deliveryDiagnosis();
   const config = consoleDatabase();
@@ -212,29 +232,40 @@ export async function readConsoleStatus(): Promise<ConsoleStatus> {
       entrega,
       contagens: null,
       replicacao: null,
+      manutencao: null,
       verificadoEm,
     };
-  const [itens, publicados, leads, leadsNaFila, leadsComFalha, limites, replicacao] =
-    await Promise.all([
-      count(config, "premium_catalog_items?select=id&limit=1"),
-      count(config, "premium_catalog_items?select=id&published=eq.true&limit=1"),
-      count(config, "premium_briefings?select=id&limit=1"),
-      count(
-        config,
-        "premium_briefings?select=id&delivery_status=eq.pending&limit=1",
-      ),
-      count(
-        config,
-        "premium_briefings?select=id&delivery_status=eq.failed&limit=1",
-      ),
-      count(config, "premium_briefing_rate_limits?select=client_hash&limit=1"),
-      readConsoleReplication(config),
-    ]);
+  const [
+    itens,
+    publicados,
+    leads,
+    leadsNaFila,
+    leadsComFalha,
+    limites,
+    replicacao,
+    manutencao,
+  ] = await Promise.all([
+    count(config, "premium_catalog_items?select=id&limit=1"),
+    count(config, "premium_catalog_items?select=id&published=eq.true&limit=1"),
+    count(config, "premium_briefings?select=id&limit=1"),
+    count(
+      config,
+      "premium_briefings?select=id&delivery_status=eq.pending&limit=1",
+    ),
+    count(
+      config,
+      "premium_briefings?select=id&delivery_status=eq.failed&limit=1",
+    ),
+    count(config, "premium_briefing_rate_limits?select=client_hash&limit=1"),
+    readConsoleReplication(config),
+    readConsoleMaintenance(config),
+  ]);
   return {
     banco: true,
     entrega,
     contagens: { itens, publicados, leads, leadsNaFila, leadsComFalha, limites },
     replicacao,
+    manutencao,
     verificadoEm,
   };
 }

@@ -54,6 +54,53 @@ export function summarizeRateLimit(attemptTimes, now = Date.now()) {
 }
 
 /**
+ * A limpeza dos limites roda a cada cinco minutos pelo agendador do banco.
+ * Três rodadas seguidas sem registro significam agendador parado, e aí os
+ * limites antigos se acumulam sem ninguém perceber.
+ */
+export const MAINTENANCE_STALE_MS = 15 * 60 * 1000;
+
+/**
+ * Resume a linha de premium_maintenance_state da limpeza dos limites. Sem
+ * execução registrada a resposta é `registrada: false`, e o console diz que não
+ * há registro em vez de fingir que a tarefa está de pé.
+ */
+export function summarizeMaintenance(row, now = Date.now()) {
+  const finished =
+    typeof row?.last_finished_at === "string"
+      ? Date.parse(row.last_finished_at)
+      : NaN;
+  const success =
+    typeof row?.last_success_at === "string"
+      ? Date.parse(row.last_success_at)
+      : NaN;
+  const hasRun = Number.isFinite(finished);
+  const hasSuccess = Number.isFinite(success);
+  return {
+    registrada: hasRun,
+    status: /** @type {"success" | "failed" | null} */ (
+      row?.last_status === "success"
+        ? "success"
+        : row?.last_status === "failed"
+          ? "failed"
+          : null
+    ),
+    ultimaExecucaoEm: hasRun ? new Date(finished).toISOString() : null,
+    ultimoSucessoEm: hasSuccess ? new Date(success).toISOString() : null,
+    minutosDesdeExecucao: hasRun
+      ? Math.floor((now - finished) / 60_000)
+      : null,
+    atrasada: hasRun ? now - finished > MAINTENANCE_STALE_MS : false,
+    removidos: Number.isInteger(row?.last_removed) ? row.last_removed : null,
+    execucoes: Number.isInteger(row?.run_count) ? row.run_count : null,
+    erro:
+      typeof row?.last_error === "string" && row.last_error.length
+        ? row.last_error
+        : null,
+  };
+}
+
+/**
  * A vitrine é replicada uma vez por dia. Passado esse tempo sem sucesso
  * registrado, o console avisa que a base premium ficou para trás.
  */
