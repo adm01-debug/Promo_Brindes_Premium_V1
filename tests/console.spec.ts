@@ -307,6 +307,24 @@ test("a situação mostra a réplica da gestão e avisa quando ela atrasa", asyn
     origem: 7968,
     curados: 8,
   };
+  let manutencao: Record<string, unknown> | null = {
+    registrada: true,
+    status: "success",
+    ultimaExecucaoEm: "2026-11-26T17:55:00.000Z",
+    ultimoSucessoEm: "2026-11-26T17:55:00.000Z",
+    minutosDesdeExecucao: 5,
+    atrasada: false,
+    removidos: 3,
+    execucoes: 4242,
+    erro: null,
+  };
+  let manutencaoManual: Record<string, unknown> | null = {
+    registrada: true,
+    falhou: false,
+    ultimaExecucaoEm: "2026-11-26T17:40:00.000Z",
+    removidos: 1,
+    erro: null,
+  };
 
   await page.goto("/operacoes");
   await page.getByLabel("Token de acesso").fill(token);
@@ -335,6 +353,8 @@ test("a situação mostra a réplica da gestão e avisa quando ela atrasa", asyn
               limites: 0,
             },
             replicacao,
+            manutencao,
+            manutencaoManual,
             verificadoEm: "2026-11-26T18:00:00.000Z",
           }
         : [];
@@ -359,6 +379,11 @@ test("a situação mostra a réplica da gestão e avisa quando ela atrasa", asyn
   });
   await expect(replicaCard.locator("strong")).toHaveText("Em dia");
   await expect(replicaCard).toContainText("7968");
+  const manutencaoCard = page.locator("section.console-card", {
+    hasText: "Limpeza automática",
+  });
+  await expect(manutencaoCard.locator("strong")).toHaveText("Em dia");
+  await expect(manutencaoCard).toContainText("4242");
   await expect(
     page.getByText("receptor comercial ainda não configurado"),
   ).toBeVisible();
@@ -414,6 +439,65 @@ test("a situação mostra a réplica da gestão e avisa quando ela atrasa", asyn
   await expect(page.locator("p.console-note").first()).toContainText(
     "Nenhuma tentativa de replicação registrada",
   );
+
+  // Agendador do banco parado: a limpeza automática não roda há vários ciclos.
+  manutencao = {
+    ...manutencao,
+    atrasada: true,
+    minutosDesdeExecucao: 47,
+  };
+  await voltarParaSituacao();
+  await expect(manutencaoCard.locator("strong")).toHaveText("Atrasada");
+  await expect(
+    page
+      .locator("p.console-note")
+      .filter({ hasText: "limpeza automática dos limites deveria rodar" }),
+  ).toContainText("há 47 minuto(s)");
+
+  // Limpeza que falhou: o motivo gravado pela função aparece na tela.
+  manutencao = {
+    ...manutencao,
+    status: "failed",
+    removidos: null,
+    erro: "synthetic retention failure",
+  };
+  await voltarParaSituacao();
+  await expect(manutencaoCard.locator("strong")).toHaveText(
+    "Falhou na última execução",
+  );
+  await expect(
+    page
+      .locator("p.console-note")
+      .filter({ hasText: "limpeza automática dos limites falhou" }),
+  ).toContainText("synthetic retention failure");
+
+  // A limpeza manual tem heartbeat próprio: falhar nela não muda o estado do
+  // agendador, e o motivo aparece na tela em vez de sumir no clique.
+  manutencao = {
+    registrada: true,
+    status: "success",
+    ultimaExecucaoEm: "2026-11-26T17:55:00.000Z",
+    ultimoSucessoEm: "2026-11-26T17:55:00.000Z",
+    minutosDesdeExecucao: 5,
+    atrasada: false,
+    removidos: 0,
+    execucoes: 4243,
+    erro: null,
+  };
+  manutencaoManual = {
+    registrada: true,
+    falhou: true,
+    ultimaExecucaoEm: "2026-11-26T18:02:00.000Z",
+    removidos: null,
+    erro: "synthetic manual retention failure",
+  };
+  await voltarParaSituacao();
+  await expect(manutencaoCard.locator("strong")).toHaveText("Em dia");
+  await expect(
+    page
+      .locator("p.console-note")
+      .filter({ hasText: "última limpeza manual dos limites falhou" }),
+  ).toContainText("synthetic manual retention failure");
 
   // Histórico indisponível: a tela diz que não conseguiu consultar, em vez de
   // sugerir que nunca houve replicação.
