@@ -1078,3 +1078,42 @@ test("axe: página permanente de produto sem violações automatizadas", async (
     .analyze();
   expect(result.violations).toEqual([]);
 });
+
+test("a telemetria que o navegador envia não carrega dado pessoal", async ({
+  page,
+}) => {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.host === "localhost:3107") sent.push(decodeURIComponent(url.href));
+    const body = request.postData();
+    if (body) sent.push(body);
+  });
+  page.on("websocket", () => sent.push("WEBSOCKET-TERCEIRO"));
+
+  await page.goto("/");
+  await page
+    .getByRole("button", {
+      name: "Adicionar Kit executivo à seleção",
+      exact: true,
+    })
+    .click();
+  await page.getByRole("button", { name: "Minha seleção, 1 produtos" }).click();
+  await page
+    .getByRole("button", { name: "Preparar meu briefing", exact: true })
+    .click();
+  await page.getByLabel("Seu nome", { exact: true }).fill("Nome Sensível");
+  await page.getByLabel("Empresa", { exact: true }).fill("Empresa Sensível");
+  await page
+    .getByLabel("E-mail corporativo", { exact: true })
+    .fill("pessoa@exemplo.com");
+  await page.locator("textarea[name=message]").fill("Texto livre confidencial");
+
+  const joined = sent.join("\n");
+  expect(joined).not.toMatch(/Nome Sensível|Empresa Sensível/i);
+  expect(joined).not.toMatch(/pessoa@exemplo\.com|exemplo\.com/i);
+  expect(joined).not.toMatch(/Texto livre confidencial/i);
+  expect(joined).not.toMatch(/WEBSOCKET-TERCEIRO/);
+  // Identificadores internos de briefing nunca aparecem na URL.
+  expect(joined).not.toMatch(/protocolo=[A-Z0-9-]{4,}/i);
+});
