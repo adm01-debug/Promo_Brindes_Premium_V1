@@ -37,6 +37,7 @@ jobs:
           npm run check:editorial
           npm run check:ui-contract
           npm run test:catalog-boundary
+          npm run test:draft-continuity
           npm run test:catalog-library
           npm run test:publication-management
           npm run test:runtime-environment
