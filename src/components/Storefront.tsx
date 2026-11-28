@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  Compass,
   Download,
   Gift,
   Heart,
@@ -43,6 +44,7 @@ import {
   type Selection,
 } from "@/lib/catalog";
 import { catalogCollections } from "@/lib/catalog-library";
+import { GuidedCuration } from "@/components/GuidedCuration";
 
 const faq = [
   [
@@ -118,6 +120,7 @@ export default function Storefront({
   const [quantity, setQuantity] = useState<number | null>(null);
   const [sort, setSort] = useState<"curadoria" | "nome">("curadoria");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [guidedOpen, setGuidedOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
@@ -1151,6 +1154,38 @@ export default function Storefront({
               Nenhuma correspondência exata para “{catalog.query}”. Exibindo
               resultados de “{catalog.suggestedQuery}”.
             </p>
+          )}
+          <div className="guided-entry">
+            <button
+              type="button"
+              className="button button-outline"
+              aria-expanded={guidedOpen}
+              onClick={() => setGuidedOpen((open) => !open)}
+            >
+              <Compass size={16} aria-hidden="true" /> Não sabe o que escolher?
+            </button>
+          </div>
+          {guidedOpen && (
+            <GuidedCuration
+              emptyResult={
+                !catalogLoading &&
+                !catalogError &&
+                !onlyFavorites &&
+                filtered.length === 0
+              }
+              onApply={(guided) => {
+                setOnlyFavorites(false);
+                setGuidedOpen(false);
+                void loadCatalog({
+                  search: "",
+                  category: guided.category as (typeof categories)[number],
+                  occasions: guided.occasions,
+                  personalizable: guided.personalizable,
+                  quantity: guided.quantity,
+                });
+              }}
+              onDismiss={() => setGuidedOpen(false)}
+            />
           )}
           <div className="product-grid" aria-busy={catalogLoading}>
             {!catalogError &&
