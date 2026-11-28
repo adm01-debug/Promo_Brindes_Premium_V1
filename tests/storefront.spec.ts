@@ -1078,3 +1078,29 @@ test("axe: página permanente de produto sem violações automatizadas", async (
     .analyze();
   expect(result.violations).toEqual([]);
 });
+
+test.describe("mobile compacto", () => {
+  test.use({ viewport: { width: 360, height: 740 } });
+
+  test("topo compacto deixa o primeiro produto cedo e nada vaza na horizontal", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.locator(".hero.hero-compact")).toBeVisible();
+    expect(await page.locator(".hero-signature").isVisible()).toBe(false);
+
+    const firstCard = page.locator(".product-card").first();
+    await expect(firstCard).toBeVisible();
+    const box = await firstCard.boundingBox();
+    expect(box!.y).toBeLessThan(1400);
+
+    await expect(page.locator(".catalog-count")).toHaveText(/8 peças/);
+
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+});
