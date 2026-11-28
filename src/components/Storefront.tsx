@@ -49,6 +49,14 @@ import {
   readDraft,
   serializeDraft,
 } from "@/lib/draft-continuity.mjs";
+import {
+  ITEM_ROLES,
+  ROLE_HINTS,
+  ROLE_LABELS,
+  describeGroups,
+  groupSelection,
+  groupsSummary,
+} from "@/lib/decision-groups.mjs";
 
 const faq = [
   [
@@ -148,6 +156,10 @@ export default function Storefront({
   const [briefingDraft, setBriefingDraft] =
     useState<BriefingDraft>(emptyBriefingDraft);
   const [draftRestored, setDraftRestored] = useState(false);
+  // APV1-13: papel de cada peça na decisão. Sem marcação, a primeira peça da
+  // seleção é a opção principal e as demais concorrem como alternativas.
+  const [itemRoles, setItemRoles] = useState<Record<string, string>>({});
+  const [roleSelectionOrder, setRoleSelectionOrder] = useState<string[]>([]);
   const [briefingErrors, setBriefingErrors] = useState<BriefingErrors>({});
   const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogPage | null>(initialCatalog);
@@ -228,6 +240,26 @@ export default function Storefront({
       /* Browsers can disable storage. */
     }
   }, [selected, favorites, briefingDraft, ready]);
+
+  // A ordem em que as peças entraram na seleção define o papel padrão.
+  useEffect(() => {
+    const ids = Object.keys(selected);
+    setRoleSelectionOrder((order) => {
+      const kept = order.filter((id) => ids.includes(id));
+      const added = ids.filter((id) => !kept.includes(id));
+      return kept.length === order.length && !added.length
+        ? order
+        : [...kept, ...added];
+    });
+    setItemRoles((roles) => {
+      const kept = Object.fromEntries(
+        Object.entries(roles).filter(([id]) => ids.includes(id)),
+      );
+      return Object.keys(kept).length === Object.keys(roles).length
+        ? roles
+        : kept;
+    });
+  }, [selected]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 4000);
@@ -685,13 +717,36 @@ export default function Storefront({
       `Identidade visual: ${briefing.logoStatus ? briefingContextLabels.logoStatus[briefing.logoStatus] : "A definir"}`,
       "",
       "SELEÇÃO DE PRODUTOS",
-      ...verified.products.map(
-        (p) =>
-          `${p.name} | SKU ${p.sku} | ID ${p.id} | ${verified.quantities[p.id]} unidades`,
-      ),
+      ...(roleSelectionOrder.length
+        ? describeGroups(
+            groupSelection(
+              verified.products.map((p) => ({
+                id: p.id,
+                name: p.name,
+                sku: p.sku,
+                quantity: verified.quantities[p.id],
+              })),
+              { roles: itemRoles, orderedIds: roleSelectionOrder },
+            ),
+          )
+        : []),
       ...(verified.products.length
         ? []
         : ["Curadoria aberta: solicitar recomendação de produtos."]),
+      ...(verified.products.length
+        ? [
+            "",
+            groupsSummary(
+              groupSelection(
+                verified.products.map((p) => ({
+                  id: p.id,
+                  quantity: verified.quantities[p.id],
+                })),
+                { roles: itemRoles, orderedIds: roleSelectionOrder },
+              ),
+            ),
+          ]
+        : []),
       "",
       `Mensagem e personalização: ${briefing.message || "A definir"}`,
       "",
@@ -1836,6 +1891,32 @@ export default function Storefront({
                         >
                           Remover
                         </button>
+                        <fieldset className="role-choice">
+                          <legend>Papel na decisão</legend>
+                          {ITEM_ROLES.map((role) => (
+                            <label key={role}>
+                              <input
+                                type="radio"
+                                name={`role-${p.id}`}
+                                value={role}
+                                checked={
+                                  itemRoles[p.id] ??
+                                  (roleSelectionOrder.indexOf(p.id) <= 0
+                                    ? "principal"
+                                    : "alternativa")
+                                }
+                                onChange={() =>
+                                  setItemRoles((roles) => ({
+                                    ...roles,
+                                    [p.id]: role,
+                                  }))
+                                }
+                              />
+                              {ROLE_LABELS[role]}
+                              <small>{ROLE_HINTS[role]}</small>
+                            </label>
+                          ))}
+                        </fieldset>
                       </div>
                       <div className="quantity-control">
                         <button
@@ -1909,6 +1990,16 @@ export default function Storefront({
                   </div>
                 )}
               </div>
+              {selection.length > 0 && (
+                <p className="fine-print role-summary" role="status">
+                  {groupsSummary(
+                    groupSelection(
+                      selection.map((p) => ({ id: p.id })),
+                      { roles: itemRoles, orderedIds: roleSelectionOrder },
+                    ),
+                  )}
+                </p>
+              )}
               <div className="project-summary">
                 <span>
                   {selection.length}{" "}
