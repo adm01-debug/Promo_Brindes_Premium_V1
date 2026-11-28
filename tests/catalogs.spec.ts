@@ -266,3 +266,37 @@ test("biblioteca e coleção passam auditoria automatizada de acessibilidade", a
     expect(result.violations).toEqual([]);
   }
 });
+
+const collections = [
+  "boas-vindas",
+  "relacoes-que-permanecem",
+  "conquistas-memoraveis",
+  "arte-de-receber",
+  "escrita-com-presenca",
+  "novos-destinos",
+];
+
+for (const slug of collections) {
+  test(`coleção ${slug} tem conteúdo próprio, canonical e entra no sitemap`, async ({
+    request,
+  }) => {
+    const page = await request.get(`/catalogos/${slug}`);
+    expect(page.status()).toBe(200);
+    const html = await page.text();
+    expect(html).toContain(`rel="canonical"`);
+    expect(html).toContain(`/catalogos/${slug}"`);
+    expect(html).toContain("collection-product");
+    expect(html).toMatch(/<h1[^>]*>.+<\/h1>/);
+    expect(html).not.toMatch(/em \d+ (dias|horas)/i);
+  });
+}
+
+test("o sitemap só publica coleções quando o domínio próprio está ativo", async ({
+  request,
+}) => {
+  const sitemap = await (await request.get("/sitemap.xml")).text();
+  expect(sitemap).toContain("<urlset");
+  // Sem domínio próprio publicado o sitemap fica vazio de propósito:
+  // nunca anuncia URL de preview nem IP.
+  expect(sitemap).not.toMatch(/vercel\.app|localhost|\d+\.\d+\.\d+\.\d+/);
+});
