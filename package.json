@@ -15,6 +15,7 @@
     "check:editorial:live": "node --env-file=.env.local scripts/check-editorial-live.mjs",
     "check:catalog-source": "node --env-file=.env.local scripts/check-catalog-source.mjs",
     "test:catalog-boundary": "node --test scripts/tests/catalog-boundary.test.mjs",
+    "test:decision-groups": "node --test scripts/tests/decision-groups.test.mjs",
     "test:catalog-library": "node --test scripts/tests/catalog-library.test.mjs",
     "test:publication-management": "node --test scripts/tests/publication-management.test.mjs",
     "test:runtime-environment": "node --test scripts/tests/runtime-environment.test.mjs",

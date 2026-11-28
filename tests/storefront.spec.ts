@@ -1078,3 +1078,53 @@ test("axe: página permanente de produto sem violações automatizadas", async (
     .analyze();
   expect(result.violations).toEqual([]);
 });
+
+test("alternativa não soma como compra e o briefing separa os grupos", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button", {
+      name: "Adicionar Kit executivo à seleção",
+      exact: true,
+    })
+    .click();
+  await page
+    .getByRole("button", {
+      name: "Adicionar Caderno A5 em PET reciclado à seleção",
+      exact: true,
+    })
+    .click();
+  await page.getByRole("button", { name: "Minha seleção, 2 produtos" }).click();
+
+  const roles = page.locator(".role-choice");
+  await expect(roles).toHaveCount(2);
+  await expect(
+    roles.first().getByLabel("Opção principal", { exact: false }),
+  ).toBeChecked();
+  await expect(
+    roles.nth(1).getByLabel("Alternativa", { exact: false }),
+  ).toBeChecked();
+  await expect(
+    page.getByText("1 opção principal · 1 alternativa (não somam)."),
+  ).toBeVisible();
+
+  await page
+    .getByRole("button", { name: "Preparar meu briefing", exact: true })
+    .click();
+  await page.getByLabel("Seu nome", { exact: true }).fill("Pessoa de teste");
+  await page.getByLabel("Empresa", { exact: true }).fill("Empresa de teste");
+  await page
+    .getByLabel("E-mail corporativo", { exact: true })
+    .fill("teste@example.com");
+  const downloadPromise = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Baixar meu briefing", exact: true })
+    .click();
+  const body = await readFile((await (await downloadPromise).path())!, "utf8");
+  expect(body).toContain("Opção principal (1)");
+  expect(body).toContain("Alternativa (1)");
+  expect(body).toContain("SKU 08255");
+  expect(body).toContain("SKU 93586");
+  expect(body).toContain("1 alternativa (não somam)");
+});
