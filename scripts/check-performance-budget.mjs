@@ -91,6 +91,18 @@ if (failures.length) {
   console.error(`Orçamento de assets reprovado: ${failures.join("; ")}`);
   process.exit(1);
 }
+const homeHtml = await readFile(join(".next", "server", "app", "index.html"), "utf8");
+const ssrMarkers = ["Sua marca, em cada detalhe", "Minha seleção"];
+for (const marker of ssrMarkers)
+  if (!homeHtml.includes(marker))
+    failures.push(`o HTML inicial da home não traz "${marker}" (SSR perdido)`);
+const authSdkMarker = "/auth/v1";
+if ([...chunkContent.values()].some((content) => content.includes(authSdkMarker)))
+  failures.push("o JavaScript público carrega o SDK de autenticação");
+if (failures.length) {
+  console.error(`Orçamento de assets reprovado: ${failures.join("; ")}`);
+  process.exit(1);
+}
 console.log(
   `Orçamento aprovado: ${imageFiles.length} WebP/AVIF; catálogo ${catalogBytes} bytes; fontes WOFF2 ${fontBytes} bytes; ${routeStats.length} rotas de build medidas.`,
 );
