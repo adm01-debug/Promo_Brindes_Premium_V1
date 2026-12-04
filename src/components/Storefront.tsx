@@ -43,6 +43,12 @@ import {
   type Selection,
 } from "@/lib/catalog";
 import { catalogCollections } from "@/lib/catalog-library";
+import {
+  DRAFT_STORAGE_KEY,
+  draftRestoredMessage,
+  readDraft,
+  serializeDraft,
+} from "@/lib/draft-continuity.mjs";
 
 const faq = [
   [
@@ -141,6 +147,7 @@ export default function Storefront({
   const [deliveryPending, setDeliveryPending] = useState(false);
   const [briefingDraft, setBriefingDraft] =
     useState<BriefingDraft>(emptyBriefingDraft);
+  const [draftRestored, setDraftRestored] = useState(false);
   const [briefingErrors, setBriefingErrors] = useState<BriefingErrors>({});
   const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogPage | null>(initialCatalog);
@@ -176,6 +183,11 @@ export default function Storefront({
               typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id),
           ),
         );
+      const restored = readDraft(localStorage.getItem(DRAFT_STORAGE_KEY));
+      if (restored) {
+        setBriefingDraft((draft) => ({ ...draft, ...restored }));
+        setDraftRestored(true);
+      }
     } catch {
       /* Storage is optional; the experience also works in memory. */
     }
@@ -208,10 +220,14 @@ export default function Storefront({
         "promo-premium-favorites-v1",
         JSON.stringify(favorites),
       );
+      const serializedDraft = serializeDraft(briefingDraft);
+      if (serializedDraft)
+        localStorage.setItem(DRAFT_STORAGE_KEY, serializedDraft);
+      else localStorage.removeItem(DRAFT_STORAGE_KEY);
     } catch {
       /* Browsers can disable storage. */
     }
-  }, [selected, favorites, ready]);
+  }, [selected, favorites, briefingDraft, ready]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 4000);
@@ -765,6 +781,8 @@ export default function Storefront({
       if (!deliveryConfigured) {
         downloadText("briefing-promo-premium.txt", lines.join("\n"));
         setProtocol(null);
+        setBriefingDraft(emptyBriefingDraft);
+        setDraftRestored(false);
         setStep(3);
         return;
       }
@@ -791,6 +809,8 @@ export default function Storefront({
           setDeliveryConfigured(false);
           downloadText("briefing-promo-premium.txt", lines.join("\n"));
           setProtocol(null);
+          setBriefingDraft(emptyBriefingDraft);
+          setDraftRestored(false);
           setStep(3);
           return;
         }
@@ -1933,6 +1953,11 @@ export default function Storefront({
               onSubmit={createBriefing}
               noValidate
             >
+              {draftRestored && (
+                <p className="fine-print" role="status">
+                  {draftRestoredMessage(briefingDraft)}
+                </p>
+              )}
               {Object.values(briefingErrors).some(Boolean) && (
                 <div className="form-error-summary" role="alert">
                   <strong>Revise os campos indicados.</strong>
@@ -2388,6 +2413,7 @@ export default function Storefront({
                   setIdempotencyKey(null);
                   setDeliveryPending(false);
                   setProtocol(null);
+                  setDraftRestored(false);
                   setStep(2);
                 }}
               >
