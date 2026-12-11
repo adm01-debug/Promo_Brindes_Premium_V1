@@ -897,7 +897,7 @@ export default function Storefront({
       </header>
 
       <main id="conteudo">
-        <section className="hero" aria-labelledby="hero-title">
+        <section className="hero hero-compact" aria-labelledby="hero-title">
           {imageIsUnavailable("/images/hero-gifting.webp") ? (
             <div
               className="media-fallback hero-media-fallback"
@@ -1040,7 +1040,7 @@ export default function Storefront({
                 </select>
               </label>
               <button
-                className="filter-button"
+                className="filter-button is-primary"
                 onClick={() => setSearchOpen(true)}
               >
                 <SlidersHorizontal size={15} /> Encontrar uma peça
@@ -1152,6 +1152,10 @@ export default function Storefront({
               resultados de “{catalog.suggestedQuery}”.
             </p>
           )}
+          <p className="catalog-count" role="status">
+            {resultCount} {resultCount === 1 ? "peça" : "peças"}
+            {activeFilterCount > 0 ? " com os filtros aplicados" : " na curadoria"}
+          </p>
           <div className="product-grid" aria-busy={catalogLoading}>
             {!catalogError &&
               !catalogLoading &&
