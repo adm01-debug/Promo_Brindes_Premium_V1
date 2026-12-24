@@ -34,12 +34,14 @@ jobs:
           npm run typecheck
           npm run check:plan
           npm run check:governance
+          npm run check:backlog
           npm run check:editorial
           npm run check:ui-contract
           npm run test:catalog-boundary
           npm run test:catalog-library
           npm run test:publication-management
           npm run test:runtime-environment
+          npm run test:guided-curation
           npm run test:console-operations
       - name: Build production site
         run: npm run build
