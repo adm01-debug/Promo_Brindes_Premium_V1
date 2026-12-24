@@ -1010,6 +1010,7 @@ test("jornada pública não instala cookies nem chama terceiros", async ({
     ),
   );
   expect(Object.keys(storage).sort()).toEqual([
+    "promo-premium-briefing-draft-v1",
     "promo-premium-favorites-v1",
     "promo-premium-selection-v1",
   ]);
@@ -1077,4 +1078,29 @@ test("axe: página permanente de produto sem violações automatizadas", async (
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(result.violations).toEqual([]);
+});
+
+test("rascunho do briefing sobrevive ao recarregamento sem guardar contato", async ({
+  page,
+}) => {
+  await openFilledBriefing(page);
+  const idea = page.locator("textarea[name=message]");
+  await idea.fill("Gravação a laser no couro");
+
+  const stored = await page.evaluate(() =>
+    localStorage.getItem("promo-premium-briefing-draft-v1"),
+  );
+  expect(stored).toContain("Gravação a laser no couro");
+  expect(stored).not.toContain("teste@example.com");
+  expect(stored).not.toContain("Pessoa de teste");
+  expect(stored).not.toContain("Empresa de teste");
+
+  await page.reload();
+  await page.getByRole("button", { name: "Minha seleção, 1 produtos" }).click();
+  await page.getByRole("button", { name: "Preparar meu briefing" }).click();
+  await expect(idea).toHaveValue("Gravação a laser no couro");
+  await expect(page.getByLabel("Seu nome", { exact: true })).toHaveValue("");
+  await expect(
+    page.getByText(/Os dados de contato precisam ser digitados de novo/),
+  ).toBeVisible();
 });

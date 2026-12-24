@@ -1512,6 +1512,42 @@ svg {
   min-height: 28px;
   color: var(--gold);
 }
+.role-choice {
+  border: 0;
+  margin: var(--space-2xs) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2xs);
+  grid-column: 1 / -1;
+}
+.role-choice legend {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 0;
+}
+.role-choice label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font-size: 11px;
+  color: var(--ivory);
+  min-height: 28px;
+}
+.role-choice label small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.role-choice input {
+  accent-color: var(--gold);
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+}
+.role-summary {
+  margin-top: var(--space-2xs);
+}
 .quantity-control {
   display: flex;
   align-items: center;
