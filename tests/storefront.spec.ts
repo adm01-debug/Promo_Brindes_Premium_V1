@@ -1078,3 +1078,42 @@ test("axe: página permanente de produto sem violações automatizadas", async (
     .analyze();
   expect(result.violations).toEqual([]);
 });
+
+test("curadoria guiada aplica só as respostas dadas e permite pular", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Não sabe o que escolher?", exact: true })
+    .click();
+
+  const panel = page.locator(".guided-curation");
+  await expect(panel).toBeVisible();
+
+  await panel.getByRole("button", { name: "Presente no dia a dia", exact: true }).click();
+  await panel.getByRole("button", { name: /^Ver pe/ }).click();
+
+  await expect(page).toHaveURL(/categoria=Lifestyle/);
+  await expect(page).not.toHaveURL(/ocasiao=/);
+  await expect(page.locator(".guided-curation")).toBeHidden();
+
+  const cards = page.locator(".product-card");
+  await expect(cards.first()).toBeVisible();
+});
+
+test("curadoria guiada é operável por teclado e anuncia a seleção", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Não sabe o que escolher?", exact: true });
+  await open.focus();
+  await page.keyboard.press("Enter");
+
+  const option = page.getByRole("button", { name: "Uma peça", exact: true });
+  await option.focus();
+  await page.keyboard.press("Enter");
+  await expect(option).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByRole("button", { name: "Fechar a curadoria guiada" }).click();
+  await expect(page.locator(".guided-curation")).toBeHidden();
+});
