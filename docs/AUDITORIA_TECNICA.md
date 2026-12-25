@@ -53,7 +53,8 @@ flowchart LR
 | Medição | Resultado |
 | --- | --- |
 | Verificações do CI desde 02/12 | 16 execuções de `quality.yml`, 16 reprovadas. Última aprovada: `main` em 30/11 |
-| Causa nas PRs | Lida no log das PRs 29 e 30: `tests/storefront.spec.ts:427` nos três navegadores. A PR 29 só altera um CSV. As PRs 34 e 36 reprovam antes, na etapa de tipos e plano. As outras 12 não foram abertas uma a uma |
+| Causa nas PRs | Lida no log das PRs 29 e 30: `tests/storefront.spec.ts:427` nos três navegadores. A PR 29 só altera um CSV. As PRs 34 e 36 reprovam antes, na etapa de tipos e plano. As outras 12 não foram abertas uma a uma. A PR deste relatório reprovou no mesmo teste, em 25/12 |
+| Reprovação intermitente do check `test` | Vista em 25/12 às 08:55:01 UTC: a limpeza do `pg_cron` roda a cada 5 minutos e entrou no meio do teste de manutenção (3 de 120 asserções) |
 | Rotina do catálogo | 14 falhas agendadas seguidas, 12/12 a 24/12; último sucesso 11/12 |
 | Resposta da origem em 24/12 | Registro do banco do Promo Gifts: HTTP 200, `0-7/8`. Os 8 produtos chegaram; o que reprovou foi o conteúdo |
 | Erros em produção, 7 dias | 0 registrados pela Vercel |
@@ -135,6 +136,7 @@ flowchart LR
 
 **Evidências**
 - Data fixa vencida: `tests/storefront.spec.ts:431-432`; o campo recusa data passada em `src/components/Storefront.tsx:2073`.
+- Reprovação por sorte do horário: `supabase/tests/database/premium_maintenance.test.sql:78,103,202` espera contagem exata de execuções, mas a rotina agendada em `20260922143000_schedule_rate_limit_retention.sql:4` soma mais uma se o teste cair em um minuto múltiplo de 5.
 - `verify` e `test` obrigatórios, também para administradores (proteção da `main`, lida em 25/12).
 - Ações fixadas por hash, menos uma: `.github/workflows/quality.yml:52` usa `actions/cache@v4`.
 - Prévias das PRs canceladas desde 11/12 por uma regra configurada no painel da Vercel. Não há `vercel.json` no repositório, então a regra não é revisável nem versionada.
@@ -143,7 +145,7 @@ flowchart LR
 
 **Gaps para 10:** corrigir a data, esvaziar a fila de PRs, versionar a configuração da Vercel e testar o site após publicar.
 
-**Ações:** CI-01, CI-02, CI-03, PRO-01.
+**Ações:** CI-01, CI-04, CI-02, CI-03, PRO-01.
 
 ### 6. Integridade de dados · peso 3 · nota 6,0
 
@@ -311,11 +313,12 @@ flowchart LR
 - 153 testes de lógica e 243 de navegador, mais 120 asserções de banco, aprovados na `main` em 30/11.
 - Falhas de rede, resposta incompleta e troca de seleção no meio do envio têm teste (`tests/storefront.spec.ts:514-595`).
 - Teste vencido: `tests/storefront.spec.ts:427-466`, falha nos três navegadores desde 02/12.
+- Teste intermitente: `supabase/tests/database/premium_maintenance.test.sql` disputa a mesma linha com o agendador (dimensão 5).
 - Sem medição de cobertura e sem teste contra um receptor real.
 
-**Gaps para 10:** nenhuma data fixa como futura, cobertura medida, teste do contrato com o receptor.
+**Gaps para 10:** nenhum teste preso ao calendário ou ao relógio, cobertura medida, teste do contrato com o receptor.
 
-**Ações:** CI-01, TES-01.
+**Ações:** CI-01, CI-04, TES-01.
 
 ### 18. Tipagem · peso 2 · nota 7,5
 
@@ -398,7 +401,7 @@ flowchart LR
 
 | # | Ação | Por que primeiro | Esforço |
 | --- | --- | --- | --- |
-| 1 | CI-01 Trocar a data vencida do teste | Sem isso nenhuma outra correção entra no ar | < 1 h |
+| 1 | CI-01 e CI-04 Corrigir os dois testes presos ao calendário e ao relógio | Sem isso nenhuma outra correção entra no ar | 2 h |
 | 2 | INT-01 Fazer a rotina dizer qual produto e campo falhou, e corrigir | Volta a conferir o catálogo | 2 h |
 | 3 | OBS-01 Avisar quando uma rotina falhar | As duas panes ficaram semanas sem ninguém saber | 2 h |
 | 4 | SEG-01 Remover as 14 credenciais sem uso da Vercel | Menos chaves poderosas espalhadas | 1 h |
@@ -434,6 +437,19 @@ expect(body).toContain(`Data do evento: ${eventoDepois}`);
 ```
 
 - **Critério de aceite:** `verify` aprovado na `main`; busca por data fixa futura em `tests/` sem resultado.
+
+#### [🔴] [CI/CD e Testes] CI-04: Isolar o teste de manutenção do agendador
+
+- **Impacto:** acaba a reprovação por sorte do horário. **Esforço:** 1 h. **Tipo:** correção de teste.
+- **Arquivos afetados:** `supabase/tests/database/premium_maintenance.test.sql:51`.
+- **Descrição técnica:** o teste roda em uma transação desfeita no final; basta começar a contagem do zero dentro dela, antes da primeira limpeza.
+
+```sql
+delete from public.premium_maintenance_state
+where job_name = 'prune_premium_briefing_rate_limits';
+```
+
+- **Critério de aceite:** check `test` aprovado com uma execução do agendador forçada antes dos testes.
 
 #### [🔴] [Integridade] INT-01: Rotina do catálogo diz o que falhou
 
