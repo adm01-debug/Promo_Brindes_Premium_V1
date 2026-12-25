@@ -42,6 +42,7 @@ O planejamento é uma ferramenta interna local. `PROMO_PREMIUM_PLANNING_ENABLED=
 
 ## Documentação
 
+- [Auditoria técnica: notas, evidências e plano de ação](docs/AUDITORIA_TECNICA.md)
 - [Decisões de produto, operação, escopo e lançamento](docs/DECISOES_PRODUTO_OPERACAO_2026-09-23.md)
 - [KPIs e hipóteses priorizadas do funil](docs/KPIS_FUNIL_E_HIPOTESES.md)
 - [Operação comercial, SLA e conciliação](docs/OPERACAO_COMERCIAL_E_SLA.md)
